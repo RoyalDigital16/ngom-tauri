@@ -4,9 +4,9 @@
   "version": "0.2.3",
   "identifier": "com.royaldigital16.ngom",
   "build": {
-    "beforeDevCommand": "npm --prefix ../frontend run dev",
+    "beforeDevCommand": "npm --prefix frontend run dev",
     "devUrl": "http://localhost:3000",
-    "beforeBuildCommand": "npm --prefix ../frontend run generate",
+    "beforeBuildCommand": "npm --prefix frontend run generate",
     "frontendDist": "../frontend/.output/public"
   },
   "app": {
