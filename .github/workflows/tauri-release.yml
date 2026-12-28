@@ -19,7 +19,7 @@ jobs:
             args: '--bundles deb'
           - platform: windows-latest
             args: '--bundles nsis'
-          - platform: macos-13
+          - platform: macos-14
             args: '--bundles dmg,app'
     runs-on: ${{ matrix.platform }}
     steps:
@@ -69,7 +69,7 @@ jobs:
             cp "$(command -v ffmpeg)" src-tauri/resources/bin/
             cp "$(command -v ffprobe)" src-tauri/resources/bin/
           elif [[ "${{ runner.os }}" == "macOS" ]]; then
-            curl -fsSL https://github.com/denoland/deno/releases/latest/download/deno-x86_64-apple-darwin.zip -o deno.zip
+            curl -fsSL https://github.com/denoland/deno/releases/latest/download/deno-aarch64-apple-darwin.zip -o deno.zip
             python -m zipfile -e deno.zip src-tauri/resources/bin && rm -f deno.zip
             chmod +x src-tauri/resources/bin/deno
             cp "$(command -v ffmpeg)" src-tauri/resources/bin/
@@ -113,6 +113,7 @@ jobs:
           mkdir -p AppDir
           dpkg-deb -x "$DEB_FILE" AppDir
           cp src-tauri/icons/128x128.png AppDir/ngom.png
+          cp src-tauri/icons/128x128.png AppDir/.DirIcon
           cp AppDir/usr/share/applications/*.desktop AppDir/ngom.desktop || true
           cat > AppDir/AppRun << 'EOF'
           #!/bin/sh
@@ -132,8 +133,6 @@ jobs:
 
   publish-models-pack:
     environment: HF_TOKEN
-    needs: [publish-tauri]
-    if: always() && (needs.publish-tauri.result == 'success' || needs.publish-tauri.result == 'failure')
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -167,4 +166,6 @@ jobs:
           VERSION="${VERSION:-0.2.3}"
           tar -czf "ngom-models-${VERSION}.tar.gz" models
           ls -lh "ngom-models-${VERSION}.tar.gz"
-          gh release upload "${GITHUB_REF_NAME:-v0.2.3}" "ngom-models-${VERSION}.tar.gz" --clobber
+          TAG="${GITHUB_REF_NAME:-v0.2.3}"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Ngom Desktop $TAG"
+          gh release upload "$TAG" "ngom-models-${VERSION}.tar.gz" --clobber
