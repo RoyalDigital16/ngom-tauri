@@ -1,0 +1,17 @@
+{
+  "name": "ngom-frontend",
+  "version": "0.2.3",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "nuxt build",
+    "dev": "nuxt dev",
+    "generate": "nuxt generate",
+    "preview": "nuxt preview"
+  },
+  "dependencies": {
+    "@nuxt/ui": "^4.0.0",
+    "@sentry/nuxt": "^11.29.0",
+    "nuxt": "^4.0.0"
+  }
+}
