@@ -27,9 +27,9 @@ jobs:
           - platform: windows-latest
             bundles: 'nsis'
             args: '--bundles nsis'
-          - platform: macos-latest
+          - platform: macos-15-intel
             bundles: 'dmg,app'
-            args: '--target aarch64-apple-darwin --bundles dmg,app'
+            args: '--bundles dmg,app'
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
@@ -46,8 +46,6 @@ jobs:
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin' || '' }}
 
       - name: Install Linux system dependencies
         if: matrix.platform == 'ubuntu-22.04'
@@ -58,7 +56,7 @@ jobs:
             ffmpeg espeak-ng rubberband-cli libsndfile1 librubberband-dev
 
       - name: Install macOS system dependencies
-        if: matrix.platform == 'macos-latest'
+        if: startsWith(matrix.platform, 'macos')
         run: |
           brew install ffmpeg espeak-ng rubberband libsndfile
 
@@ -80,7 +78,7 @@ jobs:
             cp "$(command -v ffmpeg)" src-tauri/resources/bin/
             cp "$(command -v ffprobe)" src-tauri/resources/bin/
           elif [[ "${{ runner.os }}" == "macOS" ]]; then
-            curl -fsSL https://github.com/denoland/deno/releases/latest/download/deno-aarch64-apple-darwin.zip -o deno.zip
+            curl -fsSL https://github.com/denoland/deno/releases/latest/download/deno-x86_64-apple-darwin.zip -o deno.zip
             python -m zipfile -e deno.zip src-tauri/resources/bin && rm -f deno.zip
             chmod +x src-tauri/resources/bin/deno
             cp "$(command -v ffmpeg)" src-tauri/resources/bin/
@@ -122,6 +120,8 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NO_STRIP: "true"
+          APPIMAGE_EXTRACT_AND_RUN: "1"
         with:
           tagName: ${{ github.ref_name }}
           releaseName: 'Ngom Desktop ${{ github.ref_name }}'
