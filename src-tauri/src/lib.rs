@@ -94,37 +94,47 @@ fn find_python_executable(worker_dir: &Path) -> Option<PathBuf> {
     None
 }
 
-fn configure_worker_env(cmd: &mut Command, app: &tauri::App, media_dir: &Path) {
+fn configure_worker_env(cmd: &mut Command, app: &tauri::App, data_dir: &Path, media_dir: &Path) {
     cmd.env("MEDIA_DIR", media_dir)
         .env("WORKER_HOST", "127.0.0.1")
         .env("WORKER_PORT", "8000");
 
-    if let Ok(res_dir) = app.path().resource_dir() {
-        let models_dir = res_dir.join("models");
-        if models_dir.exists() {
-            let hf_home = models_dir.join("huggingface");
-            let torch_home = models_dir.join("torch");
-            let xdg_cache = models_dir.join("cache");
-            let kokoro_model = models_dir.join("kokoro").join("kokoro-v1.0.onnx");
-            let kokoro_voices = models_dir.join("kokoro").join("voices-v1.0.bin");
+    let res_models = app
+        .path()
+        .resource_dir()
+        .ok()
+        .map(|d| d.join("models"))
+        .filter(|p| p.exists());
+    let data_models = {
+        let p = data_dir.join("models");
+        if p.exists() { Some(p) } else { None }
+    };
 
-            if hf_home.exists() {
-                cmd.env("HF_HOME", &hf_home);
-            }
-            if torch_home.exists() {
-                cmd.env("TORCH_HOME", &torch_home);
-            }
-            if xdg_cache.exists() {
-                cmd.env("XDG_CACHE_HOME", &xdg_cache);
-            }
-            if kokoro_model.exists() {
-                cmd.env("KOKORO_MODEL_PATH", &kokoro_model);
-            }
-            if kokoro_voices.exists() {
-                cmd.env("KOKORO_VOICES_PATH", &kokoro_voices);
-            }
+    if let Some(models_dir) = res_models.or(data_models) {
+        let hf_home = models_dir.join("huggingface");
+        let torch_home = models_dir.join("torch");
+        let xdg_cache = models_dir.join("cache");
+        let kokoro_model = models_dir.join("kokoro").join("kokoro-v1.0.onnx");
+        let kokoro_voices = models_dir.join("kokoro").join("voices-v1.0.bin");
+
+        if hf_home.exists() {
+            cmd.env("HF_HOME", &hf_home);
         }
+        if torch_home.exists() {
+            cmd.env("TORCH_HOME", &torch_home);
+        }
+        if xdg_cache.exists() {
+            cmd.env("XDG_CACHE_HOME", &xdg_cache);
+        }
+        if kokoro_model.exists() {
+            cmd.env("KOKORO_MODEL_PATH", &kokoro_model);
+        }
+        if kokoro_voices.exists() {
+            cmd.env("KOKORO_VOICES_PATH", &kokoro_voices);
+        }
+    }
 
+    if let Ok(res_dir) = app.path().resource_dir() {
         let bin_dir = res_dir.join("bin");
         if bin_dir.exists() {
             let current_path = std::env::var_os("PATH").unwrap_or_default();
@@ -143,14 +153,14 @@ fn configure_worker_env(cmd: &mut Command, app: &tauri::App, media_dir: &Path) {
     }
 }
 
-fn spawn_local_worker(app: &tauri::App, media_dir: &Path) -> Option<Child> {
+fn spawn_local_worker(app: &tauri::App, data_dir: &Path, media_dir: &Path) -> Option<Child> {
     if let Some(bundled_bin) = find_bundled_worker_bin(app) {
         info!("Starting bundled Ngom AI worker: {:?}", bundled_bin);
         let mut cmd = Command::new(&bundled_bin);
         if let Some(parent) = bundled_bin.parent() {
             cmd.current_dir(parent);
         }
-        configure_worker_env(&mut cmd, app, media_dir);
+        configure_worker_env(&mut cmd, app, data_dir, media_dir);
         return match cmd.spawn() {
             Ok(child) => Some(child),
             Err(err) => {
@@ -177,7 +187,7 @@ fn spawn_local_worker(app: &tauri::App, media_dir: &Path) -> Option<Child> {
         "8000",
     ])
     .current_dir(&worker_dir);
-    configure_worker_env(&mut cmd, app, media_dir);
+    configure_worker_env(&mut cmd, app, data_dir, media_dir);
 
     match cmd.spawn() {
         Ok(child) => Some(child),
@@ -217,7 +227,7 @@ pub fn run() {
 
             let is_local_worker = worker_url.contains("127.0.0.1") || worker_url.contains("localhost");
             let worker_child = if auto_start && is_local_worker {
-                spawn_local_worker(app, &media_dir)
+                spawn_local_worker(app, &data_dir, &media_dir)
             } else {
                 None
             };
