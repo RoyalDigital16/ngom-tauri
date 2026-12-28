@@ -1,10 +1,15 @@
-name: Tauri Desktop Release
+name: Tauri Desktop Release (All-in-One)
 
 on:
   push:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      bundle_models:
+        description: 'Preload and bundle all AI models inside the desktop installers'
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -16,11 +21,14 @@ jobs:
       matrix:
         include:
           - platform: ubuntu-22.04
-            args: ''
+            bundles: 'appimage,deb'
+            args: '--bundles appimage,deb'
           - platform: windows-latest
-            args: ''
+            bundles: 'nsis'
+            args: '--bundles nsis'
           - platform: macos-latest
-            args: '--target aarch64-apple-darwin'
+            bundles: 'dmg,app'
+            args: '--target aarch64-apple-darwin --bundles dmg,app'
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
@@ -29,6 +37,11 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -39,9 +52,64 @@ jobs:
         if: matrix.platform == 'ubuntu-22.04'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf \
+            ffmpeg espeak-ng rubberband-cli libsndfile1 librubberband-dev
 
-      - name: Install dependencies
+      - name: Install macOS system dependencies
+        if: matrix.platform == 'macos-latest'
+        run: |
+          brew install ffmpeg espeak-ng rubberband libsndfile
+
+      - name: Install Python worker dependencies & PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu -r worker/requirements.txt
+          python -m pip install neutts pyinstaller
+
+      - name: Bundle CLI tools (deno + ffmpeg) into src-tauri/resources/bin
+        shell: bash
+        run: |
+          mkdir -p src-tauri/resources/bin
+          if [[ "${{ runner.os }}" == "Linux" ]]; then
+            curl -fsSL https://github.com/denoland/deno/releases/latest/download/deno-x86_64-unknown-linux-gnu.zip -o deno.zip
+            unzip -qo deno.zip -d src-tauri/resources/bin && rm -f deno.zip
+            cp "$(command -v ffmpeg)" src-tauri/resources/bin/
+            cp "$(command -v ffprobe)" src-tauri/resources/bin/
+          elif [[ "${{ runner.os }}" == "macOS" ]]; then
+            curl -fsSL https://github.com/denoland/deno/releases/latest/download/deno-aarch64-apple-darwin.zip -o deno.zip
+            unzip -qo deno.zip -d src-tauri/resources/bin && rm -f deno.zip
+            cp "$(command -v ffmpeg)" src-tauri/resources/bin/
+            cp "$(command -v ffprobe)" src-tauri/resources/bin/
+          elif [[ "${{ runner.os }}" == "Windows" ]]; then
+            curl -fsSL https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip -o deno.zip
+            unzip -qo deno.zip -d src-tauri/resources/bin && rm -f deno.zip
+            curl -fsSL https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip -o ffmpeg.zip
+            unzip -qo ffmpeg.zip -d ffmpeg_tmp
+            find ffmpeg_tmp -name "ffmpeg.exe" -exec cp {} src-tauri/resources/bin/ \;
+            find ffmpeg_tmp -name "ffprobe.exe" -exec cp {} src-tauri/resources/bin/ \;
+            rm -rf ffmpeg.zip ffmpeg_tmp
+          fi
+
+      - name: Preload AI models into src-tauri/resources/models
+        if: inputs.bundle_models != false
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        shell: bash
+        run: |
+          mkdir -p src-tauri/resources/models/huggingface src-tauri/resources/models/torch src-tauri/resources/models/kokoro src-tauri/resources/models/cache
+          export HF_HOME="$PWD/src-tauri/resources/models/huggingface"
+          export TORCH_HOME="$PWD/src-tauri/resources/models/torch"
+          export XDG_CACHE_HOME="$PWD/src-tauri/resources/models/cache"
+          export KOKORO_MODEL_PATH="$PWD/src-tauri/resources/models/kokoro/kokoro-v1.0.onnx"
+          export KOKORO_VOICES_PATH="$PWD/src-tauri/resources/models/kokoro/voices-v1.0.bin"
+          PYTHONPATH="$PWD/worker" python worker/scripts/preload_models.py
+
+      - name: Freeze Python worker with PyInstaller
+        run: python worker/build_bundle.py
+
+      - name: Install Node dependencies
         run: |
           npm ci
           npm --prefix frontend ci
@@ -53,7 +121,7 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: 'Ngom Desktop ${{ github.ref_name }}'
-          releaseBody: 'Installateurs desktop Ngom (Tauri 2 + Nuxt 4 + API Rust embarquée).'
+          releaseBody: 'Installateurs tout-en-un Ngom Desktop (Tauri 2 + Nuxt 4 + API Rust + Worker IA + Modèles préchargés).'
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}

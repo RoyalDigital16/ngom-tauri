@@ -7,6 +7,9 @@ use serde::Serialize;
 use tauri::{Manager, RunEvent};
 use tracing::{error, info, warn};
 
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
+
 struct DesktopState {
     api_url: String,
     worker_url: String,
@@ -33,6 +36,21 @@ fn get_desktop_info(state: tauri::State<DesktopState>) -> DesktopInfo {
         media_dir: state.media_dir.to_string_lossy().to_string(),
         sqlite_path: state.sqlite_path.to_string_lossy().to_string(),
         local_worker_spawned: state.local_worker_spawned,
+    }
+}
+
+fn find_bundled_worker_bin(app: &tauri::App) -> Option<PathBuf> {
+    let res_dir = app.path().resource_dir().ok()?;
+    let bin_name = if cfg!(target_os = "windows") {
+        "ngom-worker.exe"
+    } else {
+        "ngom-worker"
+    };
+    let candidate = res_dir.join("ngom-worker").join(bin_name);
+    if candidate.exists() {
+        Some(candidate)
+    } else {
+        None
     }
 }
 
@@ -76,26 +94,92 @@ fn find_python_executable(worker_dir: &Path) -> Option<PathBuf> {
     None
 }
 
-fn spawn_local_worker(worker_dir: &Path, media_dir: &Path) -> Option<Child> {
-    let python = find_python_executable(worker_dir)?;
+fn configure_worker_env(cmd: &mut Command, app: &tauri::App, media_dir: &Path) {
+    cmd.env("MEDIA_DIR", media_dir)
+        .env("WORKER_HOST", "127.0.0.1")
+        .env("WORKER_PORT", "8000");
+
+    if let Ok(res_dir) = app.path().resource_dir() {
+        let models_dir = res_dir.join("models");
+        if models_dir.exists() {
+            let hf_home = models_dir.join("huggingface");
+            let torch_home = models_dir.join("torch");
+            let xdg_cache = models_dir.join("cache");
+            let kokoro_model = models_dir.join("kokoro").join("kokoro-v1.0.onnx");
+            let kokoro_voices = models_dir.join("kokoro").join("voices-v1.0.bin");
+
+            if hf_home.exists() {
+                cmd.env("HF_HOME", &hf_home);
+            }
+            if torch_home.exists() {
+                cmd.env("TORCH_HOME", &torch_home);
+            }
+            if xdg_cache.exists() {
+                cmd.env("XDG_CACHE_HOME", &xdg_cache);
+            }
+            if kokoro_model.exists() {
+                cmd.env("KOKORO_MODEL_PATH", &kokoro_model);
+            }
+            if kokoro_voices.exists() {
+                cmd.env("KOKORO_VOICES_PATH", &kokoro_voices);
+            }
+        }
+
+        let bin_dir = res_dir.join("bin");
+        if bin_dir.exists() {
+            let current_path = std::env::var_os("PATH").unwrap_or_default();
+            let mut paths = vec![bin_dir];
+            paths.extend(std::env::split_paths(&current_path));
+            if let Ok(joined) = std::env::join_paths(paths) {
+                cmd.env("PATH", joined);
+            }
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+}
+
+fn spawn_local_worker(app: &tauri::App, media_dir: &Path) -> Option<Child> {
+    if let Some(bundled_bin) = find_bundled_worker_bin(app) {
+        info!("Starting bundled Ngom AI worker: {:?}", bundled_bin);
+        let mut cmd = Command::new(&bundled_bin);
+        if let Some(parent) = bundled_bin.parent() {
+            cmd.current_dir(parent);
+        }
+        configure_worker_env(&mut cmd, app, media_dir);
+        return match cmd.spawn() {
+            Ok(child) => Some(child),
+            Err(err) => {
+                warn!("Failed to spawn bundled worker: {}", err);
+                None
+            }
+        };
+    }
+
+    let worker_dir = find_worker_dir(app)?;
+    let python = find_python_executable(&worker_dir)?;
     info!(
-        "Starting local Ngom Python worker from {:?} using {:?}",
+        "Starting local dev Ngom Python worker from {:?} using {:?}",
         worker_dir, python
     );
-    match Command::new(&python)
-        .args([
-            "-m",
-            "uvicorn",
-            "app.main:app",
-            "--host",
-            "127.0.0.1",
-            "--port",
-            "8000",
-        ])
-        .current_dir(worker_dir)
-        .env("MEDIA_DIR", media_dir)
-        .spawn()
-    {
+    let mut cmd = Command::new(&python);
+    cmd.args([
+        "-m",
+        "uvicorn",
+        "app.main:app",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "8000",
+    ])
+    .current_dir(&worker_dir);
+    configure_worker_env(&mut cmd, app, media_dir);
+
+    match cmd.spawn() {
         Ok(child) => Some(child),
         Err(err) => {
             warn!("Failed to spawn local Python worker: {}", err);
@@ -133,7 +217,7 @@ pub fn run() {
 
             let is_local_worker = worker_url.contains("127.0.0.1") || worker_url.contains("localhost");
             let worker_child = if auto_start && is_local_worker {
-                find_worker_dir(app).and_then(|dir| spawn_local_worker(&dir, &media_dir))
+                spawn_local_worker(app, &media_dir)
             } else {
                 None
             };
