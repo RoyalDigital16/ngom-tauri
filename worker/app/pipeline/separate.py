@@ -14,12 +14,7 @@ def separate_vocals_and_music(job_dir: Path, audio_wav: Path) -> tuple[Path, Pat
     sep_out = job_dir / "separated"
     sep_out.mkdir(parents=True, exist_ok=True)
 
-    demucs_bin = shutil.which("demucs")
-    if demucs_bin:
-        cmd = [demucs_bin]
-    else:
-        cmd = [sys.executable, "-m", "demucs"]
-    cmd += [
+    demucs_args = [
         "--two-stems=vocals",
         "-n", settings.demucs_model,
         "--device", "cpu",
@@ -28,12 +23,20 @@ def separate_vocals_and_music(job_dir: Path, audio_wav: Path) -> tuple[Path, Pat
         "-o", str(sep_out),
         str(audio_wav),
     ]
-    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout or "").strip()
-        if not detail:
-            detail = "no output (likely killed, e.g. out of memory)"
-        raise RuntimeError(f"Demucs failed (exit {proc.returncode}): {detail[-1000:]}")
+    if getattr(sys, "frozen", False):
+        from demucs.separate import main as demucs_main
+
+        demucs_main(demucs_args)
+    else:
+        demucs_bin = shutil.which("demucs")
+        cmd = [demucs_bin] if demucs_bin else [sys.executable, "-m", "demucs"]
+        cmd += demucs_args
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or "").strip()
+            if not detail:
+                detail = "no output (likely killed, e.g. out of memory)"
+            raise RuntimeError(f"Demucs failed (exit {proc.returncode}): {detail[-1000:]}")
 
     stem_dir = sep_out / settings.demucs_model / audio_wav.stem
     vocals = stem_dir / "vocals.wav"

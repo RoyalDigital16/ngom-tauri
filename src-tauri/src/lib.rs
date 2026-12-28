@@ -94,24 +94,66 @@ fn find_python_executable(worker_dir: &Path) -> Option<PathBuf> {
     None
 }
 
+fn find_models_archive(app: &tauri::App) -> Option<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Ok(res_dir) = app.path().resource_dir() {
+        dirs.push(res_dir);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(p) = exe.parent() {
+            dirs.push(p.to_path_buf());
+        }
+    }
+    if let Ok(home) = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")) {
+        dirs.push(PathBuf::from(home).join("Downloads"));
+    }
+    for dir in dirs {
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name.starts_with("ngom-models-") && name.ends_with(".tar.gz") {
+                    return Some(entry.path());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn ensure_models_dir(app: &tauri::App, data_dir: &Path) -> Option<PathBuf> {
+    if let Ok(res_dir) = app.path().resource_dir() {
+        let p = res_dir.join("models");
+        if p.exists() {
+            return Some(p);
+        }
+    }
+    let data_models = data_dir.join("models");
+    if data_models.exists() {
+        return Some(data_models);
+    }
+    if let Some(archive) = find_models_archive(app) {
+        info!("Extracting offline AI models archive {:?} into {:?}", archive, data_dir);
+        let status = Command::new("tar")
+            .args(["-xzf"])
+            .arg(&archive)
+            .arg("-C")
+            .arg(data_dir)
+            .status();
+        if status.is_ok_and(|s| s.success()) && data_models.exists() {
+            return Some(data_models);
+        }
+    }
+    None
+}
+
 fn configure_worker_env(cmd: &mut Command, app: &tauri::App, data_dir: &Path, media_dir: &Path) {
     cmd.env("MEDIA_DIR", media_dir)
         .env("WORKER_HOST", "127.0.0.1")
         .env("WORKER_PORT", "8000");
 
-    let res_models = app
-        .path()
-        .resource_dir()
-        .ok()
-        .map(|d| d.join("models"))
-        .filter(|p| p.exists());
-    let data_models = {
-        let p = data_dir.join("models");
-        if p.exists() { Some(p) } else { None }
-    };
-
-    if let Some(models_dir) = res_models.or(data_models) {
+    if let Some(models_dir) = ensure_models_dir(app, data_dir) {
         let hf_home = models_dir.join("huggingface");
+        let hf_hub_cache = hf_home.join("hub");
         let torch_home = models_dir.join("torch");
         let xdg_cache = models_dir.join("cache");
         let kokoro_model = models_dir.join("kokoro").join("kokoro-v1.0.onnx");
@@ -119,6 +161,9 @@ fn configure_worker_env(cmd: &mut Command, app: &tauri::App, data_dir: &Path, me
 
         if hf_home.exists() {
             cmd.env("HF_HOME", &hf_home);
+        }
+        if hf_hub_cache.exists() {
+            cmd.env("HF_HUB_CACHE", &hf_hub_cache);
         }
         if torch_home.exists() {
             cmd.env("TORCH_HOME", &torch_home);
