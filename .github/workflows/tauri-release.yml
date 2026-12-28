@@ -75,28 +75,31 @@ jobs:
           mkdir -p src-tauri/resources/bin
           if [[ "${{ runner.os }}" == "Linux" ]]; then
             curl -fsSL https://github.com/denoland/deno/releases/latest/download/deno-x86_64-unknown-linux-gnu.zip -o deno.zip
-            unzip -qo deno.zip -d src-tauri/resources/bin && rm -f deno.zip
+            python -m zipfile -e deno.zip src-tauri/resources/bin && rm -f deno.zip
+            chmod +x src-tauri/resources/bin/deno
             cp "$(command -v ffmpeg)" src-tauri/resources/bin/
             cp "$(command -v ffprobe)" src-tauri/resources/bin/
           elif [[ "${{ runner.os }}" == "macOS" ]]; then
             curl -fsSL https://github.com/denoland/deno/releases/latest/download/deno-aarch64-apple-darwin.zip -o deno.zip
-            unzip -qo deno.zip -d src-tauri/resources/bin && rm -f deno.zip
+            python -m zipfile -e deno.zip src-tauri/resources/bin && rm -f deno.zip
+            chmod +x src-tauri/resources/bin/deno
             cp "$(command -v ffmpeg)" src-tauri/resources/bin/
             cp "$(command -v ffprobe)" src-tauri/resources/bin/
           elif [[ "${{ runner.os }}" == "Windows" ]]; then
             curl -fsSL https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip -o deno.zip
-            unzip -qo deno.zip -d src-tauri/resources/bin && rm -f deno.zip
+            python -m zipfile -e deno.zip src-tauri/resources/bin && rm -f deno.zip
             curl -fsSL https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip -o ffmpeg.zip
-            unzip -qo ffmpeg.zip -d ffmpeg_tmp
+            python -m zipfile -e ffmpeg.zip ffmpeg_tmp
             find ffmpeg_tmp -name "ffmpeg.exe" -exec cp {} src-tauri/resources/bin/ \;
             find ffmpeg_tmp -name "ffprobe.exe" -exec cp {} src-tauri/resources/bin/ \;
             rm -rf ffmpeg.zip ffmpeg_tmp
           fi
 
       - name: Preload AI models into src-tauri/resources/models
-        if: inputs.bundle_models != false
+        if: github.event_name == 'push' || inputs.bundle_models == true
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HUGGING_FACE_HUB_TOKEN: ${{ secrets.HF_TOKEN }}
         shell: bash
         run: |
           mkdir -p src-tauri/resources/models/huggingface src-tauri/resources/models/torch src-tauri/resources/models/kokoro src-tauri/resources/models/cache
@@ -112,7 +115,7 @@ jobs:
 
       - name: Install Node dependencies
         run: |
-          npm ci
+          npm install
           npm --prefix frontend ci
 
       - name: Build and publish Tauri bundle
