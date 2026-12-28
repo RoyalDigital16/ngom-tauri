@@ -16,6 +16,7 @@ permissions:
 
 jobs:
   publish-tauri:
+    environment: HF_TOKEN
     strategy:
       fail-fast: false
       matrix:
