@@ -19,7 +19,7 @@ jobs:
             args: '--bundles deb'
           - platform: windows-latest
             args: '--bundles nsis'
-          - platform: macos-14
+          - platform: macos-15
             args: '--bundles dmg,app'
     runs-on: ${{ matrix.platform }}
     steps:
