@@ -821,23 +821,6 @@ async function submitJob() {
                   </label>
                 </div>
 
-                <div class="border-t border-gray-800 pt-3 space-y-2">
-                  <p class="text-xs font-medium text-gray-300">
-                    Télécharger les modèles requis (Whisper + {{ ttsEngine === 'kokoro' ? 'Kokoro' : 'NeuTTS' }}) pour éviter les délais au premier rendu
-                  </p>
-                  <UButton
-                    type="button"
-                    color="neutral"
-                    variant="soft"
-                    icon="i-lucide-download"
-                    :loading="isWarmingUp"
-                    @click="warmupModels"
-                  >
-                    Télécharger les modèles
-                  </UButton>
-                  <p v-if="warmupMsg" class="text-xs text-gray-400 break-all">{{ warmupMsg }}</p>
-                </div>
-
                 <div class="flex items-center justify-between pt-2">
                   <UButton type="button" color="neutral" variant="ghost" size="sm" @click="resetLocalSettings">
                     Réinitialiser
