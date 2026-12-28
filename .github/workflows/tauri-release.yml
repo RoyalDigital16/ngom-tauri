@@ -22,13 +22,10 @@ jobs:
       matrix:
         include:
           - platform: ubuntu-22.04
-            bundles: 'appimage,deb'
-            args: '--bundles appimage,deb'
+            args: '--bundles deb'
           - platform: windows-latest
-            bundles: 'nsis'
             args: '--bundles nsis'
           - platform: macos-15-intel
-            bundles: 'dmg,app'
             args: '--bundles dmg,app'
     runs-on: ${{ matrix.platform }}
     steps:
@@ -58,7 +55,7 @@ jobs:
       - name: Install macOS system dependencies
         if: startsWith(matrix.platform, 'macos')
         run: |
-          brew install ffmpeg espeak-ng rubberband libsndfile
+          brew install espeak-ng rubberband libsndfile ffmpeg
 
       - name: Install Python worker dependencies & PyInstaller
         run: |
@@ -120,8 +117,6 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NO_STRIP: "true"
-          APPIMAGE_EXTRACT_AND_RUN: "1"
         with:
           tagName: ${{ github.ref_name }}
           releaseName: 'Ngom Desktop ${{ github.ref_name }}'
@@ -129,3 +124,29 @@ jobs:
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}
+
+      - name: Build and upload Linux AppImage from .deb
+        if: matrix.platform == 'ubuntu-22.04'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          DEB_FILE=$(find src-tauri/target/release/bundle/deb -name "*.deb" | head -n 1)
+          mkdir -p AppDir
+          dpkg-deb -x "$DEB_FILE" AppDir
+          cp src-tauri/icons/128x128.png AppDir/ngom.png
+          cp AppDir/usr/share/applications/*.desktop AppDir/ngom.desktop || true
+          cat > AppDir/AppRun << 'EOF'
+          #!/bin/sh
+          HERE="$(dirname "$(readlink -f "$0")")"
+          export PATH="$HERE/usr/bin:$PATH"
+          export LD_LIBRARY_PATH="$HERE/usr/lib:$LD_LIBRARY_PATH"
+          exec "$HERE/usr/bin/ngom-desktop" "$@"
+          EOF
+          chmod +x AppDir/AppRun
+          curl -fsSL https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage -o appimagetool
+          chmod +x appimagetool
+          VERSION="${GITHUB_REF_NAME#v}"
+          VERSION="${VERSION:-0.2.3}"
+          APPIMAGE_NAME="Ngom_${VERSION}_amd64.AppImage"
+          ARCH=x86_64 ./appimagetool --appimage-extract-and-run AppDir "$APPIMAGE_NAME"
+          gh release upload "${GITHUB_REF_NAME:-v0.2.3}" "$APPIMAGE_NAME" --clobber
