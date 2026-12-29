@@ -1,6 +1,6 @@
 # Ngom — AI Memory Index
 
-Project: AI video translation/dubbing (CPU + Docker). Nuxt 4 frontend, Rust Axum API, Python FastAPI worker.
+Project: AI video translation/dubbing (CPU + Docker + Tauri 2 Desktop). Nuxt 4 frontend, Rust Axum API (`ngom-api`), Python FastAPI worker, Tauri 2 wrapper (`src-tauri/`), and MV3 YouTube cookies extension (`extension/`).
 
 ## Files
 - [architecture.md](architecture.md) — services, data flow, pipeline

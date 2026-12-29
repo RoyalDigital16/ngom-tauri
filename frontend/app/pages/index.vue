@@ -104,7 +104,9 @@ let saveTimer: ReturnType<typeof setTimeout> | null = null
 let isHydratingSettings = false
 
 function applySettingsObject(d: Record<string, unknown>, includeSecrets: boolean) {
-  if (typeof d.sourceMode === 'string') sourceMode.value = d.sourceMode as 'url' | 'file'
+  if (typeof d.sourceMode === 'string') {
+    sourceMode.value = d.sourceMode === 'upload' || d.sourceMode === 'file' ? 'upload' : 'url'
+  }
   if (typeof d.sourceUrl === 'string') sourceUrl.value = d.sourceUrl
   if (typeof d.sourceLang === 'string') sourceLang.value = d.sourceLang
   if (typeof d.targetLang === 'string') targetLang.value = d.targetLang

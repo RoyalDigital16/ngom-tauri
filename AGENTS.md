@@ -1,21 +1,24 @@
 # Ngom
 
-AI video translation/dubbing app: Nuxt 4 frontend, Rust (Axum) API orchestrator, Python (FastAPI) CPU worker. Three services share one media directory.
+AI video translation/dubbing app: Nuxt 4 frontend, Rust (Axum) API orchestrator, Python (FastAPI) CPU worker, Tauri 2 desktop app, and MV3 browser extension. Three services share one media directory.
 
 ## Service boundaries
 
-- `frontend/` — Nuxt 4 + Nuxt UI 4; source lives under `frontend/app/` (pages, components, types).
-- `api/` — Rust Axum: jobs, SSE events, media serving, worker orchestration.
-- `worker/` — Python FastAPI: ingest, Demucs separation, Whisper/pyannote transcription, translation, TTS, mixing.
-- `scripts/` — `smoke_test.sh`, `deploy_with_rollback.sh`.
+- `frontend/` — Nuxt 4 + Nuxt UI 4 (`ssr: false` SPA); source lives under `frontend/app/` (pages, components, types).
+- `api/` — Rust Axum (`ngom-api` crate): jobs, SSE events, media serving, SQLite + Redis persistence, worker orchestration.
+- `src-tauri/` — Tauri 2 desktop wrapper: embeds `ngom-api`, spawns bundled/local Python worker, and extracts offline AI models asynchronously.
+- `worker/` — Python FastAPI: ingest, Demucs separation, Whisper/pyannote transcription, translation, TTS, mixing, plus PyInstaller bundler (`build_bundle.py`).
+- `extension/` — Chrome/Edge MV3 extension for syncing Netscape YouTube cookies to Ngom.
+- `scripts/` — `smoke_test.sh`, `deploy_with_rollback.sh`, `run_local.sh`.
 
 ## Verify
 
-- Rust build prerequisite: Debian/Ubuntu `sudo apt-get install -y pkg-config libssl-dev`; Fedora/Bluefin use `OPENSSL_DIR=$(brew --prefix openssl)` (Homebrew) or install `openssl-devel`.
-- Rust: `cargo check --manifest-path api/Cargo.toml`
+- Rust build prerequisite: Debian/Ubuntu `sudo apt-get install -y pkg-config libssl-dev` (plus `libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf` for `src-tauri`); Fedora/Bluefin use `OPENSSL_DIR=$(brew --prefix openssl)` (Homebrew) or install `openssl-devel`.
+- Rust API: `cargo check --manifest-path api/Cargo.toml && cargo test --manifest-path api/Cargo.toml`
+- Rust Tauri: `cargo check --manifest-path src-tauri/Cargo.toml`
 - Python compile (CI form): `cd worker && python3.12 -m py_compile app/main.py app/config.py app/pipeline/*.py tests/test_pipeline.py`
 - Python compile (README form): `python3 -m compileall -q worker/app`
-- Unit tests (lightweight, no heavy deps): `python3.12 -m unittest worker/tests/test_phonetics.py`
+- Unit tests (lightweight, needs `num2words`): `cd worker && python3.12 -m unittest tests/test_phonetics.py`
 - Unit tests (needs worker deps: numpy, soundfile, torch, etc.): `cd worker && python3.12 -m unittest tests.test_pipeline`
 - Compose config: `docker compose --env-file .env.example config --quiet`
 

@@ -26,7 +26,11 @@ def separate_vocals_and_music(job_dir: Path, audio_wav: Path) -> tuple[Path, Pat
     if getattr(sys, "frozen", False):
         from demucs.separate import main as demucs_main
 
-        demucs_main(demucs_args)
+        try:
+            demucs_main(demucs_args)
+        except SystemExit as exc:
+            if exc.code not in (0, None):
+                raise RuntimeError(f"Demucs exited with code {exc.code}") from exc
     else:
         demucs_bin = shutil.which("demucs")
         cmd = [demucs_bin] if demucs_bin else [sys.executable, "-m", "demucs"]

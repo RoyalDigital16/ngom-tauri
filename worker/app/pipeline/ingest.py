@@ -1,3 +1,5 @@
+import contextlib
+import io
 import os
 import shutil
 import sys
@@ -13,6 +15,24 @@ def _run(cmd: list[str]) -> None:
     proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     if proc.returncode != 0:
         raise RuntimeError(f"Command failed ({' '.join(cmd)}): {proc.stderr[-2000:]}")
+
+
+def _run_ytdlp_inprocess(args: list[str]) -> None:
+    import yt_dlp
+
+    buf = io.StringIO()
+    exit_code = 0
+    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+        try:
+            yt_dlp.main(args)
+        except SystemExit as exc:
+            code = exc.code
+            exit_code = 0 if code is None else (code if isinstance(code, int) else 1)
+        except Exception as exc:
+            output = buf.getvalue()[-1500:]
+            raise RuntimeError(f"Command failed (yt_dlp {' '.join(args)}): {output}\n{exc}") from exc
+    if exit_code != 0:
+        raise RuntimeError(f"Command failed (yt_dlp {' '.join(args)}): {buf.getvalue()[-2000:]}")
 
 
 def ingest_media(
@@ -45,12 +65,7 @@ def ingest_media(
             ])
     elif source_url:
         # yt-dlp handles both YouTube URLs and direct video links
-        ytdlp = shutil.which("yt-dlp")
-        if ytdlp:
-            cmd = [ytdlp]
-        else:
-            cmd = [sys.executable, "-m", "yt_dlp"]
-        cmd += [
+        ytdlp_args = [
             "--no-playlist",
             "--remote-components", "ejs:github",
             "-f", "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
@@ -58,12 +73,17 @@ def ingest_media(
             "-o", str(target_video),
         ]
         if user_agent:
-            cmd += ["--user-agent", user_agent]
+            ytdlp_args += ["--user-agent", user_agent]
         if cookies_path and os.path.exists(cookies_path):
-            cmd += ["--cookies", cookies_path]
-        cmd.append(source_url)
+            ytdlp_args += ["--cookies", cookies_path]
+        ytdlp_args.append(source_url)
         try:
-            _run(cmd)
+            if getattr(sys, "frozen", False):
+                _run_ytdlp_inprocess(ytdlp_args)
+            else:
+                ytdlp = shutil.which("yt-dlp")
+                cmd = [ytdlp] if ytdlp else [sys.executable, "-m", "yt_dlp"]
+                _run(cmd + ytdlp_args)
         except RuntimeError as exc:
             err_text = str(exc)
             if cookies_path and (

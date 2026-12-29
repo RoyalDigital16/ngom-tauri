@@ -754,6 +754,29 @@ pub async fn cancel_job(
     Ok((StatusCode::OK, Json(serde_json::json!({ "cancelled": job_id }))))
 }
 
+async fn find_job_source_files(job_dir: &std::path::Path) -> (Option<String>, Option<String>) {
+    let mut video_path: Option<String> = None;
+    let mut subtitle_path: Option<String> = None;
+    if let Ok(mut entries) = fs::read_dir(job_dir).await {
+        while let Ok(Some(entry)) = entries.next_entry().await {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if video_path.is_none()
+                && (name.starts_with("upload_")
+                    || name.starts_with("input_")
+                    || name.starts_with("original."))
+            {
+                video_path = Some(entry.path().to_string_lossy().to_string());
+            } else if subtitle_path.is_none() && name.starts_with("sub_") {
+                subtitle_path = Some(entry.path().to_string_lossy().to_string());
+            }
+            if video_path.is_some() && subtitle_path.is_some() {
+                break;
+            }
+        }
+    }
+    (video_path, subtitle_path)
+}
+
 pub async fn retry_job(
     State(state): State<AppState>,
     Path(job_id): Path<String>,
@@ -812,16 +835,7 @@ pub async fn retry_job(
         });
     } else {
         let job_dir = state.config.media_dir.join(&job.id);
-        let mut video_path: Option<String> = None;
-        if let Ok(mut entries) = fs::read_dir(&job_dir).await {
-            while let Ok(Some(entry)) = entries.next_entry().await {
-                let name = entry.file_name().to_string_lossy().to_string();
-                if name.starts_with("input_") || name.starts_with("original.") {
-                    video_path = Some(entry.path().to_string_lossy().to_string());
-                    break;
-                }
-            }
-        }
+        let (video_path, subtitle_path) = find_job_source_files(&job_dir).await;
         if job.source_url.is_none() && video_path.is_none() {
             return Err((
                 StatusCode::BAD_REQUEST,
@@ -835,7 +849,7 @@ pub async fn retry_job(
             job_id: job.id.clone(),
             source_url: job.source_url.clone(),
             video_path,
-            subtitle_path: None,
+            subtitle_path,
             cookies_path,
             user_agent: None,
             source_lang: job.source_lang.clone(),
@@ -951,7 +965,7 @@ pub async fn upload_cookies(
 
 #[cfg(test)]
 mod tests {
-    use super::validate_outbound_url;
+    use super::{find_job_source_files, validate_outbound_url};
 
     #[test]
     fn validate_outbound_url_blocks_private_and_cgnat_when_disallowed() {
@@ -968,5 +982,21 @@ mod tests {
     fn validate_outbound_url_allows_private_when_configured() {
         assert!(validate_outbound_url("http://ollama:11434/v1", true).is_ok());
         assert!(validate_outbound_url("http://127.0.0.1:11434/v1", true).is_ok());
+    }
+
+    #[tokio::test]
+    async fn find_job_source_files_detects_upload_and_sub_files() {
+        let dir = std::env::temp_dir().join(format!("ngom_test_{}", uuid::Uuid::new_v4()));
+        tokio::fs::create_dir_all(&dir).await.unwrap();
+        tokio::fs::write(dir.join("upload_video.mp4"), b"dummy").await.unwrap();
+        tokio::fs::write(dir.join("sub_fr.srt"), b"1\n00:00:00,000 --> 00:00:01,000\nhi\n")
+            .await
+            .unwrap();
+
+        let (video, sub) = find_job_source_files(&dir).await;
+        assert!(video.as_deref().is_some_and(|p| p.ends_with("upload_video.mp4")));
+        assert!(sub.as_deref().is_some_and(|p| p.ends_with("sub_fr.srt")));
+
+        let _ = tokio::fs::remove_dir_all(&dir).await;
     }
 }

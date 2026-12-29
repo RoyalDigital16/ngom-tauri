@@ -1,6 +1,6 @@
 [package]
 name = "ngom-desktop"
-version = "0.2.4"
+version = "0.2.5"
 description = "Ngom Desktop — AI video translation & voice-cloning dubbing app"
 authors = ["RoyalDigital16"]
 edition = "2021"

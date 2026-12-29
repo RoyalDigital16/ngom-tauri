@@ -67,8 +67,13 @@ jobs:
             curl -fsSL https://github.com/denoland/deno/releases/latest/download/deno-x86_64-unknown-linux-gnu.zip -o deno.zip
             python -m zipfile -e deno.zip src-tauri/resources/bin && rm -f deno.zip
             chmod +x src-tauri/resources/bin/deno
-            cp "$(command -v ffmpeg)" src-tauri/resources/bin/
-            cp "$(command -v ffprobe)" src-tauri/resources/bin/
+            curl -fsSL https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz -o ffmpeg.tar.xz
+            mkdir -p ffmpeg_tmp
+            tar -xJf ffmpeg.tar.xz -C ffmpeg_tmp --strip-components=1
+            cp ffmpeg_tmp/bin/ffmpeg src-tauri/resources/bin/
+            cp ffmpeg_tmp/bin/ffprobe src-tauri/resources/bin/
+            chmod +x src-tauri/resources/bin/ffmpeg src-tauri/resources/bin/ffprobe
+            rm -rf ffmpeg.tar.xz ffmpeg_tmp
           elif [[ "${{ runner.os }}" == "macOS" ]]; then
             curl -fsSL https://github.com/denoland/deno/releases/latest/download/deno-aarch64-apple-darwin.zip -o deno.zip
             python -m zipfile -e deno.zip src-tauri/resources/bin && rm -f deno.zip
@@ -133,40 +138,17 @@ jobs:
           gh release upload "${GITHUB_REF_NAME:-v0.2.3}" "$APPIMAGE_NAME" --clobber
 
   publish-models-pack:
-    environment: HF_TOKEN
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup Python 3.12
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install model loader dependencies
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu -r worker/requirements.txt
-          python -m pip install neutts
-
-      - name: Preload and archive all AI models
+      - name: Copy AI models pack from v0.2.4 release
         env:
-          HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          HUGGING_FACE_HUB_TOKEN: ${{ secrets.HF_TOKEN }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          mkdir -p models/huggingface models/torch models/kokoro models/cache
-          export HF_HOME="$PWD/models/huggingface"
-          export TORCH_HOME="$PWD/models/torch"
-          export XDG_CACHE_HOME="$PWD/models/cache"
-          export KOKORO_MODEL_PATH="$PWD/models/kokoro/kokoro-v1.0.onnx"
-          export KOKORO_VOICES_PATH="$PWD/models/kokoro/voices-v1.0.bin"
-          PYTHONPATH="$PWD/worker" python worker/scripts/preload_models.py
           VERSION="${GITHUB_REF_NAME#v}"
-          VERSION="${VERSION:-0.2.3}"
-          tar -czf "ngom-models-${VERSION}.tar.gz" models
-          ls -lh "ngom-models-${VERSION}.tar.gz"
-          TAG="${GITHUB_REF_NAME:-v0.2.3}"
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Ngom Desktop $TAG"
-          gh release upload "$TAG" "ngom-models-${VERSION}.tar.gz" --clobber
+          VERSION="${VERSION:-0.2.5}"
+          TAG="${GITHUB_REF_NAME:-v0.2.5}"
+          ARCHIVE="ngom-models-${VERSION}.tar.gz"
+          gh release download v0.2.4 -R "${{ github.repository }}" -p "ngom-models-0.2.4.tar.gz" -O "$ARCHIVE"
+          ls -lh "$ARCHIVE"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Ngom Desktop $TAG" --notes "Installateurs Ngom Desktop (Tauri 2 + Nuxt 4 + API Rust + Worker IA + FFmpeg/Deno) et pack de modèles IA hors-ligne."
+          gh release upload "$TAG" "$ARCHIVE" --clobber

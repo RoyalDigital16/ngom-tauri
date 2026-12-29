@@ -1,10 +1,11 @@
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use ngom_api::config::AppConfig;
 use serde::Serialize;
-use tauri::{Manager, RunEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent};
 use tracing::{error, info, warn};
 
 #[cfg(target_os = "windows")]
@@ -16,7 +17,9 @@ struct DesktopState {
     media_dir: PathBuf,
     sqlite_path: PathBuf,
     worker_child: Mutex<Option<Child>>,
-    local_worker_spawned: bool,
+    local_worker_spawned: Mutex<bool>,
+    models_extracting: Mutex<bool>,
+    shutting_down: AtomicBool,
 }
 
 #[derive(Serialize)]
@@ -26,20 +29,24 @@ struct DesktopInfo {
     media_dir: String,
     sqlite_path: String,
     local_worker_spawned: bool,
+    models_extracting: bool,
 }
 
 #[tauri::command]
 fn get_desktop_info(state: tauri::State<DesktopState>) -> DesktopInfo {
+    let local_worker_spawned = state.local_worker_spawned.lock().map(|g| *g).unwrap_or(false);
+    let models_extracting = state.models_extracting.lock().map(|g| *g).unwrap_or(false);
     DesktopInfo {
         api_url: state.api_url.clone(),
         worker_url: state.worker_url.clone(),
         media_dir: state.media_dir.to_string_lossy().to_string(),
         sqlite_path: state.sqlite_path.to_string_lossy().to_string(),
-        local_worker_spawned: state.local_worker_spawned,
+        local_worker_spawned,
+        models_extracting,
     }
 }
 
-fn find_bundled_worker_bin(app: &tauri::App) -> Option<PathBuf> {
+fn find_bundled_worker_bin(app: &AppHandle) -> Option<PathBuf> {
     let res_dir = app.path().resource_dir().ok()?;
     let bin_name = if cfg!(target_os = "windows") {
         "ngom-worker.exe"
@@ -54,7 +61,7 @@ fn find_bundled_worker_bin(app: &tauri::App) -> Option<PathBuf> {
     }
 }
 
-fn find_worker_dir(app: &tauri::App) -> Option<PathBuf> {
+fn find_worker_dir(app: &AppHandle) -> Option<PathBuf> {
     let mut candidates = Vec::new();
     if let Ok(cwd) = std::env::current_dir() {
         candidates.push(cwd.join("worker"));
@@ -94,7 +101,7 @@ fn find_python_executable(worker_dir: &Path) -> Option<PathBuf> {
     None
 }
 
-fn find_models_archive(app: &tauri::App) -> Option<PathBuf> {
+fn find_models_archive(app: &AppHandle) -> Option<PathBuf> {
     let mut dirs = Vec::new();
     if let Ok(res_dir) = app.path().resource_dir() {
         dirs.push(res_dir);
@@ -120,7 +127,7 @@ fn find_models_archive(app: &tauri::App) -> Option<PathBuf> {
     None
 }
 
-fn ensure_models_dir(app: &tauri::App, data_dir: &Path) -> Option<PathBuf> {
+fn ensure_models_dir(app: &AppHandle, data_dir: &Path) -> Option<PathBuf> {
     if let Ok(res_dir) = app.path().resource_dir() {
         let p = res_dir.join("models");
         if p.exists() {
@@ -132,6 +139,15 @@ fn ensure_models_dir(app: &tauri::App, data_dir: &Path) -> Option<PathBuf> {
         return Some(data_models);
     }
     if let Some(archive) = find_models_archive(app) {
+        if let Some(state) = app.try_state::<DesktopState>() {
+            if let Ok(mut flag) = state.models_extracting.lock() {
+                *flag = true;
+            }
+        }
+        let _ = app.emit(
+            "models-status",
+            serde_json::json!({ "status": "extracting", "archive": archive.to_string_lossy() }),
+        );
         info!("Extracting offline AI models archive {:?} into {:?}", archive, data_dir);
         let status = Command::new("tar")
             .args(["-xzf"])
@@ -139,14 +155,21 @@ fn ensure_models_dir(app: &tauri::App, data_dir: &Path) -> Option<PathBuf> {
             .arg("-C")
             .arg(data_dir)
             .status();
+        if let Some(state) = app.try_state::<DesktopState>() {
+            if let Ok(mut flag) = state.models_extracting.lock() {
+                *flag = false;
+            }
+        }
         if status.is_ok_and(|s| s.success()) && data_models.exists() {
+            let _ = app.emit("models-status", serde_json::json!({ "status": "ready" }));
             return Some(data_models);
         }
+        let _ = app.emit("models-status", serde_json::json!({ "status": "error" }));
     }
     None
 }
 
-fn configure_worker_env(cmd: &mut Command, app: &tauri::App, data_dir: &Path, media_dir: &Path) {
+fn configure_worker_env(cmd: &mut Command, app: &AppHandle, data_dir: &Path, media_dir: &Path) {
     cmd.env("MEDIA_DIR", media_dir)
         .env("WORKER_HOST", "127.0.0.1")
         .env("WORKER_PORT", "8000");
@@ -198,7 +221,7 @@ fn configure_worker_env(cmd: &mut Command, app: &tauri::App, data_dir: &Path, me
     }
 }
 
-fn spawn_local_worker(app: &tauri::App, data_dir: &Path, media_dir: &Path) -> Option<Child> {
+fn spawn_local_worker(app: &AppHandle, data_dir: &Path, media_dir: &Path) -> Option<Child> {
     if let Some(bundled_bin) = find_bundled_worker_bin(app) {
         info!("Starting bundled Ngom AI worker: {:?}", bundled_bin);
         let mut cmd = Command::new(&bundled_bin);
@@ -206,6 +229,12 @@ fn spawn_local_worker(app: &tauri::App, data_dir: &Path, media_dir: &Path) -> Op
             cmd.current_dir(parent);
         }
         configure_worker_env(&mut cmd, app, data_dir, media_dir);
+        if app
+            .try_state::<DesktopState>()
+            .is_some_and(|s| s.shutting_down.load(Ordering::SeqCst))
+        {
+            return None;
+        }
         return match cmd.spawn() {
             Ok(child) => Some(child),
             Err(err) => {
@@ -233,6 +262,12 @@ fn spawn_local_worker(app: &tauri::App, data_dir: &Path, media_dir: &Path) -> Op
     ])
     .current_dir(&worker_dir);
     configure_worker_env(&mut cmd, app, data_dir, media_dir);
+    if app
+        .try_state::<DesktopState>()
+        .is_some_and(|s| s.shutting_down.load(Ordering::SeqCst))
+    {
+        return None;
+    }
 
     match cmd.spawn() {
         Ok(child) => Some(child),
@@ -271,12 +306,6 @@ pub fn run() {
                 .unwrap_or(true);
 
             let is_local_worker = worker_url.contains("127.0.0.1") || worker_url.contains("localhost");
-            let worker_child = if auto_start && is_local_worker {
-                spawn_local_worker(app, &data_dir, &media_dir)
-            } else {
-                None
-            };
-            let local_worker_spawned = worker_child.is_some();
 
             let api_port: u16 = std::env::var("PORT")
                 .ok()
@@ -300,11 +329,36 @@ pub fn run() {
             app.manage(DesktopState {
                 api_url: format!("http://127.0.0.1:{}", api_port),
                 worker_url,
-                media_dir,
+                media_dir: media_dir.clone(),
                 sqlite_path,
-                worker_child: Mutex::new(worker_child),
-                local_worker_spawned,
+                worker_child: Mutex::new(None),
+                local_worker_spawned: Mutex::new(false),
+                models_extracting: Mutex::new(false),
+                shutting_down: AtomicBool::new(false),
             });
+
+            if auto_start && is_local_worker {
+                let handle = app.handle().clone();
+                let bg_data_dir = data_dir.clone();
+                let bg_media_dir = media_dir.clone();
+                std::thread::spawn(move || {
+                    if let Some(child) = spawn_local_worker(&handle, &bg_data_dir, &bg_media_dir) {
+                        if let Some(state) = handle.try_state::<DesktopState>() {
+                            if state.shutting_down.load(Ordering::SeqCst) {
+                                let mut c = child;
+                                let _ = c.kill();
+                                return;
+                            }
+                            if let Ok(mut guard) = state.worker_child.lock() {
+                                *guard = Some(child);
+                            }
+                            if let Ok(mut spawned) = state.local_worker_spawned.lock() {
+                                *spawned = true;
+                            }
+                        }
+                    }
+                });
+            }
 
             tauri::async_runtime::spawn(async move {
                 if let Err(err) = ngom_api::start_server(config, [127, 0, 0, 1]).await {
@@ -321,6 +375,7 @@ pub fn run() {
     app.run(|app_handle, event| {
         if let RunEvent::Exit = event {
             if let Some(state) = app_handle.try_state::<DesktopState>() {
+                state.shutting_down.store(true, Ordering::SeqCst);
                 if let Ok(mut guard) = state.worker_child.lock() {
                     if let Some(mut child) = guard.take() {
                         let _ = child.kill();
